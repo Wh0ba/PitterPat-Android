@@ -1,0 +1,25 @@
+# Android engine bridge
+
+This crate wraps the original Pitterpat core. It runs the locomotion policies, poses, physics, den, voice synthesis and software rasterizer on the calling worker thread. A synchronized table maps opaque handles to individual simulation and canvas instances. The registry lock is released before stepping a scene. Destroying a handle removes it immediately. An in-flight frame retains its own reference until it finishes.
+
+Run `bash native-build.sh check` from the project root on Linux for the native checks. They compare the packaged catalog with live core data, create each species with every accessory, cycle through all coats and outlines, exercise every listed move, check voice output where a move specifies a sound, test motion and the den lifecycle and validate image bounds. This is coverage of each option, not the full Cartesian product. Build Android targets with `bash native-build.sh`. The host library is for tests only.
+
+## JNI contract
+
+The Java declarations are in `app/src/main/java/com/wh0ba/pitterpat_android/Engine.java`. Species IDs are the explicit stable `index` fields in the array returned by `catalog()`. The removed pig species (ID 22) cannot be created; all other species keep their prior IDs. The other IDs correspond to zero-based indices in their arrays. The Android selector uses the identical JSON bundled at `app/src/main/assets/catalog.json`. The standalone `export.rs` entry point prints that JSON when compiled with the same pitterpat_core dependency as the bridge.
+
+- `create` accepts species, coat, accessory and simulation seed. A zero handle signals an invalid selection. Always call `destroy` when retiring a session.
+- `frame` accepts elapsed seconds, pointer offset from the current anchor in screen units, flags, scroll, speed, nap delay in seconds, an optional move index (−1 skips it), internal render scale in pixels per unit and an outline index. Positive Y points down. The renderer converts the pointer to the engine's ground plane. Flag bits 1, 2, 4, 8 and 16 indicate pointer presence, a click, a held button, a hide request and supersampling respectively.
+- A frame writes straight ARGB for Android Bitmap.setPixels into an int array of up to 600 × 564 elements. Metadata in float slots 0–1 gives travel in screen units, 2–3 image dimensions, 4–5 anchor coordinates in the image, 6 suggested frames per second, 7 the hidden flag, 8–11 the visible rectangle with right and bottom exclusive. Optional slots 12–13 provide the projected head crown in canvas coordinates; twelve-slot legacy buffers remain supported. Hidden frames have no image. Multiply travel by display pixels per unit to advance the anchor. Pass any additional displacement caused by window bounds to `nudge` in screen units.
+- The return value is a count of signed 16-bit mono samples at 22,050 Hz, or −1 for an invalid handle or frame buffer. Pass a null audio array to mute, or provide space for 60,000 samples. The bridge drains the sound queue following the upstream desktop loop.
+- `coatPalette(species,coat)` returns the packed 24-bit fur and dark coat colors (fur in the upper 24 bits), or -1 for invalid/removed options.
+- `cursor` draws a core pointer design into a square ARGB buffer. Its return value contains the hotspot, X in the high 16 bits and Y in the low 16 bits. Invalid buffer sizes and invalid style indices return −1.
+
+The JNI calls use the stable JNI function table slots for NewStringUTF, GetArrayLength and SetShort/Int/FloatArrayRegion. The catalog test enforces ASCII on data passed to NewStringUTF. Neither JNI environment references nor Java array pointers are retained between calls.
+
+## Android motion
+
+- `motion(handle,x,y,z,timestampNs,sensitivity,shake,gravity,cooldown)` consumes an accelerometer sample in m/s², with X pointing right, Y down, and Z outward from the display. The timestamp must increase monotonically. Sensitivity is 0.5–2 times normal; cooldown is in seconds. Values are bounded; non-finite or stale samples are ignored.
+- The return value is the newly detected gesture: 0 (none), 1 (gentle), 2 (double), 3 (strong), or 4 (repeated). The detector uses a low-pass gravity estimate, hysteresis, directional reversal and peak spacing. A stronger reaction may supersede a weaker one within the same burst, independent of the cooldown for new bursts. The native scene consumes the pending reaction on the next frame and uses the original rig, jump/fall, tumbling and circling-stars effects.
+- `resetMotion(handle)` clears the detector, any queued reaction and tilt drift. Call when samples stop, when screen orientation changes, and when the pet is hidden. Gravity is optional, slopes are dead-zoned and bounded, inactive samples decay; direct dragging and reaction animations take precedence. The standard frame displacement includes tilt drift. Android still clamps the pet to the display.
+- `bash native-build.sh check` runs the simulated sensor traces, real native-scene shake/tilt tests and finite-pose checks for every supported species. Physical sensor and OEM-specific overlay behavior still require a device test.

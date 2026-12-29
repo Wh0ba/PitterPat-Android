@@ -1,0 +1,8 @@
+[build]
+target = "index.html"
+release = true
+public_url = "./"
+pattern_script = '<script type="module" src="worker.js?js={base}{js}&amp;wasm={base}{wasm}"></script>'
+
+[tools]
+wasm_opt = "version_131"

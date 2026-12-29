@@ -1,0 +1,101 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x64, targets: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, name: linux-arm64, targets: aarch64-unknown-linux-musl }
+          - { os: macos-latest, name: macos-universal, targets: aarch64-apple-darwin x86_64-apple-darwin }
+          - { os: windows-latest, name: windows-x64, targets: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install && rustup target add ${{ matrix.targets }}
+      - if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - run: cargo test --locked -p pitterpat
+      - run: for t in ${{ matrix.targets }}; do cargo build --release --locked -p pitterpat --target $t; done
+      - run: mkdir out
+      - if: runner.os == 'Linux'
+        run: |
+          target/${{ matrix.targets }}/release/pitterpat version
+          tar -czf out/pitterpat-${{ matrix.name }}.tar.gz -C target/${{ matrix.targets }}/release pitterpat -C "$PWD/assets" icon.png -C "$PWD" LICENSE
+      - if: runner.os == 'Windows'
+        run: |
+          exe=target/${{ matrix.targets }}/release/pitterpat.exe
+          ./$exe version
+          powershell -NoProfile -Command "if ((Get-Item $exe).VersionInfo.ProductName -ne 'Pitterpat') { throw 'the program does not say what it is' }"
+          cargo test --locked -p pitterpat -- --ignored
+          7z a out/pitterpat-${{ matrix.name }}.zip ./target/${{ matrix.targets }}/release/pitterpat.exe ./assets/pitterpat.ico ./LICENSE
+      - if: runner.os == 'Windows'
+        name: Ask Defender
+        shell: pwsh
+        run: |
+          $defender = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $defender -SignatureUpdate
+          Get-MpComputerStatus | Format-List AMServiceEnabled, AntivirusEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated
+          function Scan($file) {
+            & $defender -Scan -ScanType 3 -File (Resolve-Path $file) -DisableRemediation | Out-Host
+            $LASTEXITCODE -eq 0
+          }
+          'X5O!P%@AP[4\PZX54(P^)7CC)7}', '$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!', '$H+H*' -join '' | Set-Content -NoNewline control.txt
+          if (Scan control.txt) { throw 'Defender misses the file made for testing it' }
+          curl.exe -fsSL -o published.zip https://github.com/RephlexZero/pitterpat/releases/latest/download/pitterpat-windows-x64.zip
+          "The published release is clean: $(Scan published.zip)"
+          foreach ($file in "target/${{ matrix.targets }}/release/pitterpat.exe", "out/pitterpat-${{ matrix.name }}.zip") {
+            if (-not (Scan $file)) { throw "Defender objects to $file" }
+          }
+          exit 0
+      - if: runner.os == 'macOS'
+        run: |
+          app=Pitterpat.app/Contents
+          mkdir -p $app/MacOS $app/Resources
+          lipo -create target/*-apple-darwin/release/pitterpat -output $app/MacOS/pitterpat
+          sed "s/VERSION/${GITHUB_REF_NAME#v}/" assets/mac/Info.plist > $app/Info.plist
+          cp assets/mac/pitterpat.icns LICENSE $app/Resources/
+          codesign --force --sign - Pitterpat.app
+          $app/MacOS/pitterpat version
+          tar -czf out/pitterpat-${{ matrix.name }}.tar.gz Pitterpat.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: out/*
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - run: sha256sum pitterpat-* > SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            pitterpat-*
+            SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes pitterpat-* SHA256SUMS

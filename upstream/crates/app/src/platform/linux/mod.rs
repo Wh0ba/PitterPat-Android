@@ -1,0 +1,52 @@
+mod ask;
+mod cosmic;
+mod fronts;
+mod mouse;
+mod relay;
+mod tray;
+mod wayland;
+mod x11;
+
+use crate::stage::{Failure, Stage};
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+pub use ask::ask;
+
+pub fn prepare_console() {}
+
+pub fn browse(page: &str) -> std::io::Result<()> {
+    crate::news::finish(crate::news::quiet("xdg-open").arg(page))
+}
+
+pub fn open() -> Result<Box<dyn Stage>, Failure> {
+    let has = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    let forced = std::env::var("PITTERPAT_BACKEND").unwrap_or_default();
+    if forced != "x11" && has("WAYLAND_DISPLAY") {
+        match wayland::Wayland::open() {
+            Ok(w) => return Ok(Box::new(w)),
+            Err(e) if forced == "wayland" || !has("DISPLAY") => return Err(e),
+            Err(e) => eprintln!("pitterpat: using XWayland because {e}"),
+        }
+    }
+    Ok(Box::new(x11::X11::open()?))
+}
+
+fn play(wav: Vec<u8>) {
+    std::thread::spawn(move || {
+        for (tool, args) in [("pw-play", &["-"][..]), ("paplay", &[]), ("aplay", &["-q", "-"])] {
+            let child = Command::new(tool)
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+            if let Ok(mut child) = child {
+                let sent = child.stdin.take().map(|mut i| i.write_all(&wav));
+                if child.wait().is_ok_and(|s| s.success()) && matches!(sent, Some(Ok(()))) {
+                    return;
+                }
+            }
+        }
+    });
+}

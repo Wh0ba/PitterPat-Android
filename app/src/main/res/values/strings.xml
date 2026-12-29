@@ -1,0 +1,4 @@
+<resources>
+ <string name="app_name">PitterPat</string>
+ <string name="description">Optional. Android grants screen content access. PitterPat uses the position of clicked controls to move your pet. It does not save or send screen data.</string>
+</resources>

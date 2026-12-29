@@ -1,0 +1,8 @@
+[package]
+name = "animal-thumbnails"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[dependencies]
+pitterpat-core = { path = "../upstream/crates/core" }

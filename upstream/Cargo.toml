@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/gym", "crates/app", "crates/web"]
+
+[workspace.package]
+version = "0.7.0"
+edition = "2024"
+rust-version = "1.90"
+license = "GPL-3.0-only"
+repository = "https://github.com/RephlexZero/pitterpat"
+homepage = "https://rephlexzero.github.io/pitterpat/"
+
+[workspace.dependencies]
+glam = "0.34"
+pitterpat-core = { path = "crates/core" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+opt-level = 2
