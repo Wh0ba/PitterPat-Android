@@ -112,6 +112,7 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         scene.setClipToOutline(true);
         scene.addView(new Meadow(), FILL, FILL);
         cat = new CatView(this);
+        cat.setAlpha(previewOpacity(prefs.getInt(OverlayOpacity.KEY,OverlayOpacity.DEFAULT)));
         cat.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         scene.addView(cat, new FrameLayout.LayoutParams(dp(156), dp(156), Gravity.CENTER));
         add(page, scene, 12, dp(164));
@@ -375,6 +376,17 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         add(sizing, size, 4, dp(48));
 
         add(sizing, label("Size applies to the floating pet. The preview stays framed here.", 14, MUTED, false), 2, WRAP);
+        TextView opacityNote=label("",14,MUTED,false);
+        sizeSlider(sizing,"Pet opacity",OverlayOpacity.KEY,OverlayOpacity.DEFAULT,
+            OverlayOpacity.MIN,OverlayOpacity.MAX,"%",value->{
+                float effective=previewOpacity(value);
+                cat.setAlpha(effective);
+                int actual=Math.round(effective*100);
+                opacityNote.setText(actual<value
+                    ?"Actual overlay: "+actual+"%. Android limits the opacity of tap-through windows."
+                    :"Actual overlay: "+actual+"%. Applies to the floating pet.");
+            });
+        add(sizing,opacityNote,4,WRAP);
         LinearLayout furniture=card(panel);
         add(furniture,label("Picnic and house sizes",18,INK,true),0,WRAP);
         furnitureSize(furniture,false);
@@ -537,7 +549,7 @@ public final class MainActivity extends Activity implements SharedPreferences.On
             settings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
         add(gestures, notifications, 12, WRAP);
         LinearLayout about = card(panel);
-        add(about, label("PitterPat for Android · 0.4.4", 17, INK, true), 0, WRAP);
+        add(about, label("PitterPat for Android · 0.4.5", 17, INK, true), 0, WRAP);
         add(about, label("Android port by Abdulwahab Fanar",15,PINE,true),6,WRAP);
         add(about, button("Wh0ba/PitterPat-Android  ↗", MINT, PINE, v ->
             settings(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Wh0ba/PitterPat-Android")))), 10, WRAP);
@@ -560,6 +572,10 @@ public final class MainActivity extends Activity implements SharedPreferences.On
         return super.dispatchTouchEvent(e);
     }
 
+    private float previewOpacity(int value) {
+        boolean head=prefs.getBoolean(PetService.HEAD_ONLY,true);
+        return OverlayOpacity.effective(value,Build.VERSION.SDK_INT>=31,head,head,OverlayOpacity.maximum(this));
+    }
     private void preview(int value) {
         measure.setText(value + " dp");
     }
@@ -652,6 +668,8 @@ public final class MainActivity extends Activity implements SharedPreferences.On
 
     @Override public void onSharedPreferenceChanged(SharedPreferences shared, String key) {
         if ("running".equals(key) || "hidden".equals(key) || "paused".equals(key)) refresh();
+        if(PetService.HEAD_ONLY.equals(key) || OverlayOpacity.KEY.equals(key))
+            cat.setAlpha(previewOpacity(prefs.getInt(OverlayOpacity.KEY,OverlayOpacity.DEFAULT)));
     }
 
     private boolean isActive() { return PetService.isRunning() && Settings.canDrawOverlays(this); }

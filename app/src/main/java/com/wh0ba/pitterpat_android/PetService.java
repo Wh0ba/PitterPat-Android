@@ -39,42 +39,25 @@ public final class PetService extends Service implements SharedPreferences.OnSha
     private WindowManager.LayoutParams headParams;
     private Hold holdListener;
     private float maxObscuring=.8f;
-    private static final float HEAD_ALPHA=.01f;
+    private static final float HEAD_ALPHA=OverlayOpacity.HEAD_ALPHA;
     private boolean headOnly() { return prefs.getBoolean(HEAD_ONLY,true); }
-    private float bodyAlpha() { return Math.max(0,Math.min(.72f,maxObscuring-.06f)); }
-    private float passiveAuxMax() { return Math.max(0,Math.min(.75f,maxObscuring-.02f)); }
+    private float bodyAlpha(boolean passive) {
+        return OverlayOpacity.effective(prefs.getInt(OverlayOpacity.KEY,OverlayOpacity.DEFAULT),
+            Build.VERSION.SDK_INT>=31,passive,headOnly(),maxObscuring);
+    }
+    private float passiveAuxMax() { return Build.VERSION.SDK_INT<31?.75f:Math.max(0,Math.min(.75f,maxObscuring-.02f)); }
     private static boolean overlaps(WindowManager.LayoutParams a,WindowManager.LayoutParams b) {
         return a!=null && b!=null && a.x<b.x+b.width && b.x<a.x+a.width &&
             a.y<b.y+b.height && b.y<a.y+a.height;
-    }
-    private float furnitureAlpha(WindowManager.LayoutParams layout) {
-        if(!headOnly()) return .8f;
-        if(!overlaps(layout,params)) return passiveAuxMax();
-        // Android 12+ combines opacity of overlapping windows from the same app.
-        // Leave room for the nearly invisible head input window as well.
-        float base=1-(1-bodyAlpha())*(1-HEAD_ALPHA);
-        return Math.max(0,Math.min(passiveAuxMax(),(maxObscuring-.01f-base)/(1-base)));
-    }
-    private void furnitureOpacity(boolean raise) {
-        if(!headOnly() || picnic) return;
-        for(PicnicView target:new PicnicView[]{table,house}) {
-            if(target==null || target.getParent()==null) continue;
-            WindowManager.LayoutParams layout=(WindowManager.LayoutParams)target.getLayoutParams();
-            float alpha=furnitureAlpha(layout);
-            if((raise && alpha>layout.alpha) || (!raise && alpha<layout.alpha)) {
-                layout.alpha=alpha;
-                try { wm.updateViewLayout(target,layout); } catch(RuntimeException ignored) { }
-            }
-        }
     }
     private void applyPetTouchMode() {
         if(params==null) return;
         if(locked || hidden || immersive || headOnly()) {
             params.flags|=FLAG_NOT_TOUCHABLE;
-            params.alpha=headOnly()?bodyAlpha():.75f;
+            params.alpha=bodyAlpha(true);
         } else {
             params.flags&=~FLAG_NOT_TOUCHABLE;
-            params.alpha=1;
+            params.alpha=bodyAlpha(false);
         }
     }
     private boolean headEligible() {
@@ -340,10 +323,7 @@ public final class PetService extends Service implements SharedPreferences.OnSha
     @Override public void onCreate() {
         super.onCreate();
         wm=getSystemService(WindowManager.class);
-        if(Build.VERSION.SDK_INT>=31) {
-            android.hardware.input.InputManager input=getSystemService(android.hardware.input.InputManager.class);
-            if(input!=null) maxObscuring=input.getMaximumObscuringOpacityForTouch();
-        }
+        maxObscuring=OverlayOpacity.maximum(this);
         nm=getSystemService(NotificationManager.class);
         motionSensors=new MotionSensors(this,handler,this::motionSample);
         nm.createNotificationChannel(new NotificationChannel("pet","Pet controls",NotificationManager.IMPORTANCE_LOW));
@@ -532,7 +512,7 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         WindowManager.LayoutParams layout=(WindowManager.LayoutParams)view.getLayoutParams();
         layout.x=bounds.left; layout.y=bounds.top;
         layout.width=bounds.width(); layout.height=bounds.height();
-        layout.alpha=furnitureAlpha(layout);
+        layout.alpha=passiveAuxMax();
         wm.updateViewLayout(view,layout);
     }
     private void resizeFurniture() {
@@ -545,10 +525,14 @@ public final class PetService extends Service implements SharedPreferences.OnSha
     }
     private PicnicView target(Rect r,boolean home) {
         PicnicView v=new PicnicView(this,home);
+        // Draw the two drop targets into the same passive surface as the pet
+        // in head-only mode. Multiple overlapping opaque overlay windows
+        // would otherwise block touches or force the artwork to fade.
+        if(headOnly()) return v;
         WindowManager.LayoutParams p=window(r.width(),r.height(),TYPE_APPLICATION_OVERLAY);
         p.x=r.left; p.y=r.top;
         p.flags|=FLAG_NOT_TOUCHABLE;
-        p.alpha=furnitureAlpha(p);
+        p.alpha=passiveAuxMax();
         wm.addView(v,p);
         return v;
     }
@@ -657,8 +641,22 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         syncMotion();
         nm.notify(10,notification());
     }
+    private void drawDropTarget(Canvas c,PicnicView target,Rect bounds,boolean home) {
+        if(target==null) return;
+        c.save();
+        c.translate(bounds.left-params.x,bounds.top-params.y);
+        c.scale(bounds.width()/(home?80f:108f),bounds.height()/84f);
+        target.drawScene(c);
+        c.restore();
+    }
     @Override public void background(Canvas c) {
-        if(!picnic || table==null || locked || immersive) return;
+        if(table==null || locked || immersive) return;
+        if(headOnly() && !picnic) {
+            drawDropTarget(c,table,tableBounds,false);
+            drawDropTarget(c,house,houseBounds,true);
+            return;
+        }
+        if(!picnic) return;
         float ui=tableBounds.width()/108f;
         c.save();
         c.translate(0,tableBounds.top-params.y);
@@ -763,14 +761,12 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         if(cat==null || cat.getParent()==null) return;
         if(headOnly()) {
             // Remove overlapping secondary overlays before moving the body.
-            // Furniture has to stay visible while held; reduce opacity first.
+            // Drop targets use this same surface, so no fading is necessary.
             if(overlaps(adhkarParams,params)) removeAdhkar();
             if(cursor!=null && overlaps(cursorParams,params)) dismissCursor();
-            furnitureOpacity(false);
         }
         try { wm.updateViewLayout(cat,params); }
         catch(RuntimeException e) { stopSelf(); return; }
-        furnitureOpacity(true);
         if(adhkar!=null) {
             if(!adhkarEligible()) removeAdhkar();
             else {
@@ -894,6 +890,17 @@ public final class PetService extends Service implements SharedPreferences.OnSha
             l=limit(Math.round(x+((f[8]+f[10])*.5f-f[4])*factor-w*.5f),0,width-w);
             t=limit(Math.round(y+((f[9]+f[11])*.5f-f[5])*factor-h*.5f),0,height-h);
         }
+        if(headOnly() && !picnic && table!=null) {
+            // The body and furniture have one opacity and one non-touchable
+            // window. Expand only while targets are visible, preserving the
+            // pet's screen anchor and the independent small head input window.
+            int pad=dp(4);
+            int r=Math.min(width,Math.max(l+w,Math.max(tableBounds.right,houseBounds.right)+pad));
+            int b=Math.min(height,Math.max(t+h,Math.max(tableBounds.bottom,houseBounds.bottom)+pad));
+            l=Math.max(0,Math.min(l,Math.min(tableBounds.left,houseBounds.left)-pad));
+            t=Math.max(0,Math.min(t,Math.min(tableBounds.top,houseBounds.top)-pad));
+            w=r-l; h=b-t;
+        }
         cat.position(x-l,y-t,factor,f);
         updateSpeechHead(f,factor,x,y);
         if(fixed) {
@@ -917,6 +924,7 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         if("lockscreen".equals(k) || "species".equals(k) || "coat".equals(k))
             nm.notify(10,notification());
         if(HEAD_ONLY.equals(k)) { rebuild(); nm.notify(10,notification()); return; }
+        if(OverlayOpacity.KEY.equals(k)) { applyPetTouchMode(); place(); return; }
         if("size".equals(k)) resize();
         if(Roam.ENABLED.equals(k) && !p.getBoolean(Roam.ENABLED,true)) stopRoam(true);
         if(PicnicView.TABLE_SIZE.equals(k) || PicnicView.HOUSE_SIZE.equals(k)) resizeFurniture();
