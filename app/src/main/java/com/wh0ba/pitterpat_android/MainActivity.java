@@ -484,6 +484,9 @@ public final class MainActivity extends Activity implements SharedPreferences.On
 
     private void showSetup() {
         LinearLayout overlay = card(panel);
+        add(overlay,label("Touch interaction",18,INK,true),0,WRAP);
+        toggle(overlay,"Head-only touch (body tap-through)",PetService.HEAD_ONLY,true);
+        add(overlay,label("Tap, double-tap or hold the small area on the pet’s head. Touches through its body reach the app below. A single tap on its head is still consumed. Disable this option for full-body interaction. Android may restrict overlays on protected screens.",14,MUTED,false),4,WRAP);
         toggle(overlay, "Start after reboot", "autostart", false);
         if (Build.VERSION.SDK_INT >= 30) toggle(overlay, "Hide in full screen", "fullscreen", false);
         toggle(overlay, "Show on lock screen", "lockscreen", false);
@@ -534,7 +537,7 @@ public final class MainActivity extends Activity implements SharedPreferences.On
             settings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
         add(gestures, notifications, 12, WRAP);
         LinearLayout about = card(panel);
-        add(about, label("PitterPat for Android · 0.4.3", 17, INK, true), 0, WRAP);
+        add(about, label("PitterPat for Android · 0.4.4", 17, INK, true), 0, WRAP);
         add(about, label("Android port by Abdulwahab Fanar",15,PINE,true),6,WRAP);
         add(about, button("Wh0ba/PitterPat-Android  ↗", MINT, PINE, v ->
             settings(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Wh0ba/PitterPat-Android")))), 10, WRAP);

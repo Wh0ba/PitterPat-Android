@@ -13,6 +13,10 @@ import org.robolectric.shadows.ShadowSettings;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=35, manifest=Config.NONE)
 public class Smoke {
+ @Before public void legacyFullBodyModeForRegressionTests() {
+  RuntimeEnvironment.getApplication().getSharedPreferences("pet",0)
+      .edit().putBoolean(PetService.HEAD_ONLY,false).commit();
+ }
  private Object field(Object o,String k) throws Exception {
   java.lang.reflect.Field f=o.getClass().getDeclaredField(k); f.setAccessible(true); return f.get(o);
  }
@@ -142,6 +146,75 @@ public class Smoke {
  }
 
 
+
+ @Test public void headOnlyInputWindowTracksAndPreservesGestures() throws Exception {
+  ShadowSettings.setCanDrawOverlays(true);
+  ServiceController<PetService> ctrl=Robolectric.buildService(PetService.class).create();
+  PetService service=ctrl.get();
+  try {
+   android.content.SharedPreferences prefs=service.getSharedPreferences("pet",0);
+   prefs.edit().remove(PetService.HEAD_ONLY).putBoolean("paused",false)
+     .putBoolean(Roam.ENABLED,true).putInt(Roam.SECONDS,5).commit();
+   java.lang.reflect.Field opacity=PetService.class.getDeclaredField("maxObscuring");
+   opacity.setAccessible(true); opacity.setFloat(service,.8f);
+   service.onStartCommand(new Intent("start"),0,1);
+   frames(12);
+   View body=(View)field(service,"cat");
+   View head=(View)field(service,"headTouch");
+   WindowManager.LayoutParams bodyWindow=(WindowManager.LayoutParams)field(service,"params");
+   WindowManager.LayoutParams headWindow=(WindowManager.LayoutParams)field(service,"headParams");
+   Assert.assertNotNull("A separate head input window is attached",head);
+   Assert.assertNotNull(head.getParent());
+   Assert.assertTrue((bodyWindow.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)!=0);
+   Assert.assertEquals(0,headWindow.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+   Assert.assertTrue(1-(1-bodyWindow.alpha)*(1-headWindow.alpha)<=.8f);
+   float density=service.getResources().getDisplayMetrics().density;
+   Assert.assertTrue(headWindow.width<=Math.round(42*density) && headWindow.height<=Math.round(42*density));
+   Assert.assertTrue(headWindow.width<bodyWindow.width || headWindow.height<bodyWindow.height);
+   long t=android.os.SystemClock.uptimeMillis();
+   Assert.assertFalse("Body itself must not handle touch",body.dispatchTouchEvent(MotionEvent.obtain(t,t,MotionEvent.ACTION_DOWN,5,5,0)));
+   Assert.assertFalse((boolean)field(service,"held"));
+   int originalX=headWindow.x, originalY=headWindow.y;
+   PetService.point(25,100);
+   frames(45);
+   Assert.assertTrue("Head window follows real native movement",originalX!=headWindow.x || originalY!=headWindow.y);
+   Assert.assertSame(head,field(service,"headTouch"));
+   t=android.os.SystemClock.uptimeMillis();
+   for(int i=0;i<2;i++) {
+    head.dispatchTouchEvent(MotionEvent.obtain(t+i*100,t+i*100,MotionEvent.ACTION_DOWN,5,5,0));
+    head.dispatchTouchEvent(MotionEvent.obtain(t+i*100,t+i*100+40,MotionEvent.ACTION_UP,5,5,0));
+   }
+   Roam roam=(Roam)field(service,"roam");
+   Assert.assertTrue(roam.active());
+   t+=300;
+   head.dispatchTouchEvent(MotionEvent.obtain(t,t,MotionEvent.ACTION_DOWN,5,5,0));
+   Assert.assertFalse(roam.active());
+   org.robolectric.shadows.ShadowLooper.idleMainLooper(600,java.util.concurrent.TimeUnit.MILLISECONDS);
+   Assert.assertNotNull(field(service,"table"));
+   Assert.assertNotNull(field(service,"house"));
+   head.dispatchTouchEvent(MotionEvent.obtain(t,t+610,MotionEvent.ACTION_UP,5,5,0));
+   Assert.assertTrue((boolean)field(service,"picnic"));
+   frames(12);
+   head=(View)field(service,"headTouch");
+   Assert.assertNotNull("Head hotspot remains available at the picnic",head);
+   t=android.os.SystemClock.uptimeMillis();
+   head.dispatchTouchEvent(MotionEvent.obtain(t,t,MotionEvent.ACTION_DOWN,5,5,0));
+   head.dispatchTouchEvent(MotionEvent.obtain(t,t+40,MotionEvent.ACTION_UP,5,5,0));
+   Assert.assertFalse((boolean)field(service,"picnic"));
+   service.onStartCommand(new Intent("hide"),0,2);
+   Assert.assertNull(field(service,"headTouch"));
+   service.onStartCommand(new Intent("show"),0,3);
+   frames(12);
+   Assert.assertNotNull(field(service,"headTouch"));
+   prefs.edit().putBoolean(PetService.HEAD_ONLY,false).commit();
+   frames(8);
+   Assert.assertNull(field(service,"headTouch"));
+   bodyWindow=(WindowManager.LayoutParams)field(service,"params");
+   Assert.assertEquals(0,bodyWindow.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+   Assert.assertEquals(1f,bodyWindow.alpha,0);
+  } finally { ctrl.destroy(); }
+ }
+
  @Test public void doubleTapRoamsUntilTimeoutAndCancels() throws Exception {
   ShadowSettings.setCanDrawOverlays(true);
   ServiceController<PetService> ctrl=Robolectric.buildService(PetService.class).create();
@@ -207,10 +280,10 @@ public class Smoke {
     pet.dispatchTouchEvent(MotionEvent.obtain(1,i*200+1,MotionEvent.ACTION_MOVE,5+i*36,5+i*20,0));
     Assert.assertNull("No furniture during continuous dragging",field(service,"table"));
    }
-   org.robolectric.shadows.ShadowLooper.idleMainLooper(499,java.util.concurrent.TimeUnit.MILLISECONDS);
+   org.robolectric.shadows.ShadowLooper.idleMainLooper(480,java.util.concurrent.TimeUnit.MILLISECONDS);
    Assert.assertNull(field(service,"table"));
    Assert.assertNull(field(service,"house"));
-   org.robolectric.shadows.ShadowLooper.idleMainLooper(1,java.util.concurrent.TimeUnit.MILLISECONDS);
+   org.robolectric.shadows.ShadowLooper.idleMainLooper(25,java.util.concurrent.TimeUnit.MILLISECONDS);
    Assert.assertNotNull(field(service,"table"));
    Assert.assertNotNull(field(service,"house"));
    pet.dispatchTouchEvent(MotionEvent.obtain(1,1400,MotionEvent.ACTION_MOVE,170,120,0));

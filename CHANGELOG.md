@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.4 — Head-only hitbox
+- The animated body is tap-through by default; a separate small transparent touch window follows the native projected head crown.
+- Direct head taps, double-taps, stationary holds, drag/drop, picnic dismissal and home throws retain their existing gestures. Setup offers a switch back to whole-body interaction.
+- Bounds and opacity are constrained for Android's overlay touch-security rules; head input is removed on hide, lock, fullscreen cover and service shutdown. No added permissions.
+- Same application ID and signer as supplied 0.4.3 APKs; versionCode 9.
+
 ## 0.4.3 — Random roaming
 - Double-tap the pet to explore the screen using freshly randomized waypoints and its native movement animations.
 - Motion settings: double-tap roaming toggle and numeric 5–300 second duration slider (default 30 seconds).

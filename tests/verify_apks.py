@@ -33,7 +33,7 @@ def elf_check(blob, abi):
 def verify(path, bt, follow):
     print(f'{path.name}: {path.stat().st_size} bytes SHA256 {hashlib.sha256(path.read_bytes()).hexdigest()}')
     badging=tool(bt/'aapt2','dump','badging',path)
-    assert re.search(r"package: name='com\.wh0ba\.pitterpat_android' versionCode='8' versionName='0\.4\.3'",badging),badging[:500]
+    assert re.search(r"package: name='com\.wh0ba\.pitterpat_android' versionCode='9' versionName='0\.4\.4'",badging),badging[:500]
     assert "minSdkVersion:'26'" in badging and "targetSdkVersion:'35'" in badging
     perms=set(re.findall(r"uses-permission: name='([^']+)'",badging))
     expected={'RECEIVE_BOOT_COMPLETED','SYSTEM_ALERT_WINDOW','FOREGROUND_SERVICE','FOREGROUND_SERVICE_SPECIAL_USE','POST_NOTIFICATIONS','VIBRATE'}
