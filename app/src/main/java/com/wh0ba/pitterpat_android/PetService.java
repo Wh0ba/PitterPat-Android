@@ -12,6 +12,7 @@ import static android.view.WindowManager.LayoutParams.*;
 
 public final class PetService extends Service implements SharedPreferences.OnSharedPreferenceChangeListener, CatView.Stage {
     public static final String ACTION_START="start", ACTION_SHOW="show", ACTION_HIDE="hide", ACTION_STOP="stop";
+    static final String HEAD_ONLY="head_only_touch";
     static final String KEEP_NOTIFICATION="keep_controls_notification";
     static final String ACTION_NOTIFICATION_DISMISSED="com.wh0ba.pitterpat_android.NOTIFICATION_DISMISSED";
     private static PetService current;
@@ -34,6 +35,96 @@ public final class PetService extends Service implements SharedPreferences.OnSha
     private static final int FLIGHT_MS=220, BITE_MS=800;
     private WindowManager.LayoutParams params, cursorParams;
     private CatView cat;
+    private View headTouch;
+    private WindowManager.LayoutParams headParams;
+    private Hold holdListener;
+    private float maxObscuring=.8f;
+    private static final float HEAD_ALPHA=.01f;
+    private boolean headOnly() { return prefs.getBoolean(HEAD_ONLY,true); }
+    private float bodyAlpha() { return Math.max(0,Math.min(.72f,maxObscuring-.06f)); }
+    private float passiveAuxMax() { return Math.max(0,Math.min(.75f,maxObscuring-.02f)); }
+    private static boolean overlaps(WindowManager.LayoutParams a,WindowManager.LayoutParams b) {
+        return a!=null && b!=null && a.x<b.x+b.width && b.x<a.x+a.width &&
+            a.y<b.y+b.height && b.y<a.y+a.height;
+    }
+    private float furnitureAlpha(WindowManager.LayoutParams layout) {
+        if(!headOnly()) return .8f;
+        if(!overlaps(layout,params)) return passiveAuxMax();
+        // Android 12+ combines opacity of overlapping windows from the same app.
+        // Leave room for the nearly invisible head input window as well.
+        float base=1-(1-bodyAlpha())*(1-HEAD_ALPHA);
+        return Math.max(0,Math.min(passiveAuxMax(),(maxObscuring-.01f-base)/(1-base)));
+    }
+    private void furnitureOpacity(boolean raise) {
+        if(!headOnly() || picnic) return;
+        for(PicnicView target:new PicnicView[]{table,house}) {
+            if(target==null || target.getParent()==null) continue;
+            WindowManager.LayoutParams layout=(WindowManager.LayoutParams)target.getLayoutParams();
+            float alpha=furnitureAlpha(layout);
+            if((raise && alpha>layout.alpha) || (!raise && alpha<layout.alpha)) {
+                layout.alpha=alpha;
+                try { wm.updateViewLayout(target,layout); } catch(RuntimeException ignored) { }
+            }
+        }
+    }
+    private void applyPetTouchMode() {
+        if(params==null) return;
+        if(locked || hidden || immersive || headOnly()) {
+            params.flags|=FLAG_NOT_TOUCHABLE;
+            params.alpha=headOnly()?bodyAlpha():.75f;
+        } else {
+            params.flags&=~FLAG_NOT_TOUCHABLE;
+            params.alpha=1;
+        }
+    }
+    private boolean headEligible() {
+        return headOnly() && cat!=null && awake && !locked && !hidden && !immersive && !flying;
+    }
+    private void removeHeadTouch() {
+        if(headTouch!=null && headTouch.getParent()!=null) {
+            try { wm.removeViewImmediate(headTouch); } catch(RuntimeException ignored) { }
+        }
+        headTouch=null; headParams=null;
+    }
+    private void updateHeadTouch(float[] f,float factor,int scale,float anchorX,float anchorY) {
+        if(!headEligible()) { removeHeadTouch(); return; }
+        if(f.length<14 || !Float.isFinite(f[12]) || !Float.isFinite(f[13])) {
+            if(!held) removeHeadTouch();
+            return;
+        }
+        // The native renderer gives the moving projected head crown (not a
+        // generic fraction of the animal's body). Keep a tiny area just below
+        // it, constrained by visible ink, screen bounds and the current pose.
+        float headX=anchorX+(f[12]-f[4])*factor;
+        float crownY=anchorY+(f[13]-f[5])*factor;
+        float visualUnit=factor*scale;
+        int side=Math.round(Math.max(dp(20),Math.min(dp(42),visualUnit*.34f)));
+        int left=Math.max(0,(int)Math.floor(anchorX+(f[8]-f[4])*factor));
+        int top=Math.max(0,(int)Math.floor(anchorY+(f[9]-f[5])*factor));
+        int right=Math.min(width,(int)Math.ceil(anchorX+(f[10]-f[4])*factor));
+        int bottom=Math.min(height,(int)Math.ceil(anchorY+(f[11]-f[5])*factor));
+        int w=Math.min(side,right-left), h=Math.min(side,bottom-top);
+        if(w<=0 || h<=0) { if(!held) removeHeadTouch(); return; }
+        int x=limit(Math.round(headX-w*.5f),left,right-w);
+        int y=limit(Math.round(crownY+h*.1f),top,bottom-h);
+        if(headTouch==null) {
+            headTouch=new View(this);
+            headTouch.setContentDescription("Pet head. Double-tap to roam or hold for picnic.");
+            headTouch.setOnTouchListener(holdListener);
+            headTouch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            headParams=window(w,h,TYPE_APPLICATION_OVERLAY);
+            // The rendered pet is a separate non-touchable overlay. This
+            // transparent window is the only area receiving actual touches.
+            headParams.alpha=HEAD_ALPHA;
+            headParams.x=x; headParams.y=y;
+            try { wm.addView(headTouch,headParams); } catch(RuntimeException unavailable) { removeHeadTouch(); }
+        } else if(headParams.x!=x || headParams.y!=y || headParams.width!=w || headParams.height!=h) {
+            headParams.x=x; headParams.y=y; headParams.width=w; headParams.height=h;
+            try { wm.updateViewLayout(headTouch,headParams); } catch(RuntimeException unavailable) {
+                if(!held) removeHeadTouch();
+            }
+        }
+    }
     private ImageView cursor;
     private int hotspot;
     private SharedPreferences prefs;
@@ -142,7 +233,7 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         // This small overlay never receives input. Stay within Android's maximum
         // obscuring opacity and place it outside the pet's own touch window.
         adhkarParams.flags|=FLAG_NOT_TOUCHABLE;
-        adhkarParams.alpha=.75f;
+        adhkarParams.alpha=headOnly()?passiveAuxMax():.75f;
         try {
             positionAdhkar();
             wm.addView(adhkar,adhkarParams);
@@ -167,6 +258,9 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         if(!Float.isFinite(speechHeadX) || !Float.isFinite(speechHeadY))
             throw new IllegalStateException("No visible crown");
         int yAbove=Math.round(speechHeadY)-adhkarParams.height-gap;
+        // In head-only mode never stack an opaque bubble over the passive
+        // pet window (its transparent canvas counts as obscuring too).
+        if(headOnly()) yAbove=Math.min(yAbove,params.y-adhkarParams.height-gap);
         if(yAbove<top || yAbove+adhkarParams.height>bottom)
             throw new IllegalStateException("No safe space above head");
         adhkarParams.x=limit(Math.round(speechHeadX-adhkarParams.width*.5f),left,
@@ -246,6 +340,10 @@ public final class PetService extends Service implements SharedPreferences.OnSha
     @Override public void onCreate() {
         super.onCreate();
         wm=getSystemService(WindowManager.class);
+        if(Build.VERSION.SDK_INT>=31) {
+            android.hardware.input.InputManager input=getSystemService(android.hardware.input.InputManager.class);
+            if(input!=null) maxObscuring=input.getMaximumObscuringOpacityForTouch();
+        }
         nm=getSystemService(NotificationManager.class);
         motionSensors=new MotionSensors(this,handler,this::motionSample);
         nm.createNotificationChannel(new NotificationChannel("pet","Pet controls",NotificationManager.IMPORTANCE_LOW));
@@ -299,7 +397,7 @@ public final class PetService extends Service implements SharedPreferences.OnSha
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         return builder
             .setContentTitle(hidden?"Your pet is home":picnic?"Picnic time":"PitterPat is here")
-            .setContentText(hidden?"Tap to bring your pet back.":picnic?"Tap the pet to leave the picnic.":"Double-tap to roam or hold for a picnic.")
+            .setContentText(hidden?"Tap to bring your pet back.":picnic?"Tap the pet to leave the picnic.":(headOnly()?"Tap the head; the body lets touches through.":"Double-tap to roam or hold for a picnic."))
             .setContentIntent(hidden?command(ACTION_SHOW):PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE))
             .setOnlyAlertOnce(true).setOngoing(true)
             .addAction(R.drawable.paw,hidden?"Show":"Hide",command(hidden?ACTION_SHOW:ACTION_HIDE))
@@ -311,6 +409,7 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         cancelFlight();
         removeTargets();
         hidden=value;
+        if(value) { if(holdListener!=null) holdListener.cancel(); removeHeadTouch(); }
         held=targeting=pressing=false;
         prefs.edit().putBoolean("hidden",hidden).putBoolean("paused",hidden).apply();
         if(cat!=null) {
@@ -318,14 +417,8 @@ public final class PetService extends Service implements SharedPreferences.OnSha
             cat.away(value || immersive);
             if(value && locked) cat.setVisibility(View.INVISIBLE);
             if(!value && !immersive) cat.setVisibility(View.VISIBLE);
-            if(value || locked) {
-                dismissCursor();
-                params.flags|=FLAG_NOT_TOUCHABLE;
-                params.alpha=.75f;
-            } else {
-                params.flags&=~FLAG_NOT_TOUCHABLE;
-                params.alpha=1;
-            }
+            if(value || locked) dismissCursor();
+            applyPetTouchMode();
             place();
         }
         syncMotion();
@@ -342,6 +435,9 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         speechHeadX=speechHeadY=Float.NaN;
         if(motionSensors!=null) motionSensors.enable(false);
         if(cat!=null) cat.resetMotion();
+        if(holdListener!=null) holdListener.cancel();
+        removeHeadTouch();
+        holdListener=null;
         handler.removeCallbacksAndMessages(null);
         held=targeting=pressing=immersive=false;
         dismissCursor();
@@ -371,13 +467,11 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         resize();
         if(x==0 && y==0) { x=width*.68f; y=height*.6f; }
         cat=new CatView(this,this);
-        cat.setContentDescription("PitterPat. Double-tap to roam. Hold for a picnic. Drag or toss to the house to hide.");
+        cat.setContentDescription("PitterPat. Double-tap the head to roam. Hold for a picnic. Drag or toss to the house to hide.");
         params=window(1,1,TYPE_APPLICATION_OVERLAY);
-        if(locked || hidden) {
-            params.flags|=FLAG_NOT_TOUCHABLE;
-            params.alpha=.75f;
-        }
-        if(!locked) cat.setOnTouchListener(new Hold());
+        applyPetTouchMode();
+        holdListener=new Hold();
+        if(!locked && !headOnly()) cat.setOnTouchListener(holdListener);
         if(Build.VERSION.SDK_INT>=30) cat.setOnApplyWindowInsetsListener((v,i)->{
             boolean covered=!locked && prefs.getBoolean("fullscreen",false)
                     && i.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top>0
@@ -386,6 +480,8 @@ public final class PetService extends Service implements SharedPreferences.OnSha
                 immersive=covered;
                 cat.away(hidden || covered);
                 if(covered) {
+                    if(holdListener!=null) holdListener.cancel();
+                    removeHeadTouch();
                     stopRoam(true);
                     dismissCursor();
                     held=targeting=pressing=false;
@@ -396,6 +492,8 @@ public final class PetService extends Service implements SharedPreferences.OnSha
                     cat.setVisibility(View.VISIBLE);
                     if(picnic) resumePicnic();
                 }
+                applyPetTouchMode();
+                place();
                 syncMotion();
             }
             return i;
@@ -434,6 +532,7 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         WindowManager.LayoutParams layout=(WindowManager.LayoutParams)view.getLayoutParams();
         layout.x=bounds.left; layout.y=bounds.top;
         layout.width=bounds.width(); layout.height=bounds.height();
+        layout.alpha=furnitureAlpha(layout);
         wm.updateViewLayout(view,layout);
     }
     private void resizeFurniture() {
@@ -449,7 +548,7 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         WindowManager.LayoutParams p=window(r.width(),r.height(),TYPE_APPLICATION_OVERLAY);
         p.x=r.left; p.y=r.top;
         p.flags|=FLAG_NOT_TOUCHABLE;
-        p.alpha=.8f;
+        p.alpha=furnitureAlpha(p);
         wm.addView(v,p);
         return v;
     }
@@ -481,6 +580,7 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         flying=false;
     }
     private void flyHome() {
+        removeHeadTouch();
         held=targeting=pressing=false;
         cat.trick(-1);
         flying=true;
@@ -552,7 +652,7 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         x=originX; y=originY;
         if(cat!=null) {
             cat.resetPose();
-            cat.setContentDescription("PitterPat. Double-tap to roam. Hold for a picnic. Drag or toss to the house to hide.");
+            cat.setContentDescription("PitterPat. Double-tap the head to roam. Hold for a picnic. Drag or toss to the house to hide.");
         }
         syncMotion();
         nm.notify(10,notification());
@@ -578,6 +678,11 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         private final Roam.DoubleTap taps=new Roam.DoubleTap();
         private VelocityTracker velocity;
         private final Runnable trigger=PetService.this::offerTargets;
+        void cancel() {
+            handler.removeCallbacks(trigger);
+            taps.reset();
+            if(velocity!=null) { velocity.recycle(); velocity=null; }
+        }
         private void track(MotionEvent e) {
             // Local coordinates change as the overlay moves. Use screen coordinates.
             MotionEvent raw=MotionEvent.obtainNoHistory(e);
@@ -587,7 +692,8 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         }
         @Override public boolean onTouch(View v,MotionEvent e) {
             int action=e.getActionMasked();
-            if(locked || hidden || immersive || flying) return false;
+            if(locked || hidden || immersive || flying ||
+                (headOnly() && v!=headTouch) || (!headOnly() && v!=cat)) return false;
             float px=e.getRawX(),py=e.getRawY();
             if(action==MotionEvent.ACTION_DOWN) {
                 if(held) return false;
@@ -655,8 +761,16 @@ public final class PetService extends Service implements SharedPreferences.OnSha
     }
     private void place() {
         if(cat==null || cat.getParent()==null) return;
+        if(headOnly()) {
+            // Remove overlapping secondary overlays before moving the body.
+            // Furniture has to stay visible while held; reduce opacity first.
+            if(overlaps(adhkarParams,params)) removeAdhkar();
+            if(cursor!=null && overlaps(cursorParams,params)) dismissCursor();
+            furnitureOpacity(false);
+        }
         try { wm.updateViewLayout(cat,params); }
         catch(RuntimeException e) { stopSelf(); return; }
+        furnitureOpacity(true);
         if(adhkar!=null) {
             if(!adhkarEligible()) removeAdhkar();
             else {
@@ -689,10 +803,11 @@ public final class PetService extends Service implements SharedPreferences.OnSha
             cursor.setImageBitmap(Bitmap.createBitmap(argb,side,side,Bitmap.Config.ARGB_8888));
             cursorParams=window(side,side,TYPE_APPLICATION_OVERLAY);
             cursorParams.flags|=FLAG_NOT_TOUCHABLE;
-            cursorParams.alpha=.72f;
+            cursorParams.alpha=headOnly()?passiveAuxMax():.72f;
         }
         cursorParams.x=Math.round(px)-(hotspot>>>16);
         cursorParams.y=Math.round(py)-(hotspot&65535);
+        if(headOnly() && overlaps(cursorParams,params)) { dismissCursor(); return; }
         try {
             if(cursor.getParent()==null) wm.addView(cursor,cursorParams);
             else wm.updateViewLayout(cursor,cursorParams);
@@ -727,12 +842,13 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         if(f[7]!=0) {
             speechHeadX=speechHeadY=Float.NaN;
             removeAdhkar();
+            if(!held) removeHeadTouch();
             params.width=params.height=1;
             params.x=params.y=0;
             place();
             return;
         }
-        if(f[10]<=f[8] || f[11]<=f[9]) { speechHeadX=speechHeadY=Float.NaN; removeAdhkar(); return; }
+        if(f[10]<=f[8] || f[11]<=f[9]) { speechHeadX=speechHeadY=Float.NaN; removeAdhkar(); if(!held) removeHeadTouch(); return; }
         if(picnic && !locked && !immersive) {
             int top=tableBounds.top;
             float scaleUI=tableBounds.width()/108f;
@@ -749,6 +865,7 @@ public final class PetService extends Service implements SharedPreferences.OnSha
                     cat.getRootSurfaceControl().setTouchableRegion(new Region(0,Math.max(0,pad-dp(32)),totalWidth,totalHeight));
                 place();
             } else followSpeechHead();
+            updateHeadTouch(f,52*scaleUI/scale,scale,left+totalWidth*.36f,top+tableBounds.height()*.52f);
             return;
         }
         float wantX=x+f[0]*unit,wantY=y+f[1]*unit;
@@ -764,7 +881,7 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         float factor=unit/scale;
         // A sleeping pet must not move its Android surface when a Z appears.
         // On API 33+ the touch target can be smaller than the drawing surface.
-        boolean fixed=Build.VERSION.SDK_INT>=33 && cat.getRootSurfaceControl()!=null;
+        boolean fixed=!headOnly() && Build.VERSION.SDK_INT>=33 && cat.getRootSurfaceControl()!=null;
         int w,h,l,t;
         if(fixed) {
             w=Math.min(width,(int)Math.ceil(f[2]*factor)+2);
@@ -789,6 +906,7 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         if(params.x!=l || params.y!=t || params.width!=w || params.height!=h) {
             params.x=l; params.y=t; params.width=w; params.height=h; place();
         } else followSpeechHead();
+        updateHeadTouch(f,factor,scale,x,y);
     }
     @Override public void onSharedPreferenceChanged(SharedPreferences p,String k) {
         if(current!=this) return;
@@ -798,6 +916,7 @@ public final class PetService extends Service implements SharedPreferences.OnSha
         }
         if("lockscreen".equals(k) || "species".equals(k) || "coat".equals(k))
             nm.notify(10,notification());
+        if(HEAD_ONLY.equals(k)) { rebuild(); nm.notify(10,notification()); return; }
         if("size".equals(k)) resize();
         if(Roam.ENABLED.equals(k) && !p.getBoolean(Roam.ENABLED,true)) stopRoam(true);
         if(PicnicView.TABLE_SIZE.equals(k) || PicnicView.HOUSE_SIZE.equals(k)) resizeFurniture();

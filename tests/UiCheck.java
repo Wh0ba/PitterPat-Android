@@ -57,6 +57,21 @@ public class UiCheck {
   listener.onProgressChanged(bar,value,true);
   listener.onStopTrackingTouch(bar);
  }
+ @Test public void headOnlyModeEnabledByDefaultAndConfigurable() {
+  android.content.SharedPreferences p=RuntimeEnvironment.getApplication().getSharedPreferences("pet",0);
+  p.edit().remove(PetService.HEAD_ONLY).commit();
+  try(var a=Robolectric.buildActivity(MainActivity.class).setup()) {
+   View view=a.get().findViewById(android.R.id.content);
+   search(view,"Setup").performClick();
+   CompoundButton toggle=(CompoundButton)search(view,"Head-only touch (body tap-through)");
+   Assert.assertNotNull(toggle);
+   Assert.assertTrue(toggle.isChecked());
+   toggle.setChecked(false);
+   Assert.assertFalse(p.getBoolean(PetService.HEAD_ONLY,true));
+   toggle.setChecked(true);
+   Assert.assertTrue(p.getBoolean(PetService.HEAD_ONLY,false));
+  }
+ }
  @Test public void roamingDurationSliderPersists() {
   android.content.SharedPreferences p=RuntimeEnvironment.getApplication().getSharedPreferences("pet",0);
   p.edit().remove(Roam.SECONDS).commit();
