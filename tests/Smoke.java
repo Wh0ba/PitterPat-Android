@@ -168,6 +168,13 @@ public class Smoke {
    Assert.assertTrue((bodyWindow.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)!=0);
    Assert.assertEquals(0,headWindow.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
    Assert.assertTrue(1-(1-bodyWindow.alpha)*(1-headWindow.alpha)<=.8f);
+   Assert.assertEquals("Use the highest safe opacity by default",.8f,bodyWindow.alpha,.003f);
+   prefs.edit().putInt(OverlayOpacity.KEY,45).commit();
+   Assert.assertEquals(.45f,bodyWindow.alpha,.0001f);
+   prefs.edit().putInt(OverlayOpacity.KEY,100).commit();
+   Assert.assertEquals(.8f,bodyWindow.alpha,.003f);
+   Assert.assertEquals(1f,OverlayOpacity.effective(100,false,true,true,1),0);
+   Assert.assertEquals(1f,OverlayOpacity.effective(100,true,false,false,.8f),0);
    float density=service.getResources().getDisplayMetrics().density;
    Assert.assertTrue(headWindow.width<=Math.round(42*density) && headWindow.height<=Math.round(42*density));
    Assert.assertTrue(headWindow.width<bodyWindow.width || headWindow.height<bodyWindow.height);
@@ -192,6 +199,15 @@ public class Smoke {
    org.robolectric.shadows.ShadowLooper.idleMainLooper(600,java.util.concurrent.TimeUnit.MILLISECONDS);
    Assert.assertNotNull(field(service,"table"));
    Assert.assertNotNull(field(service,"house"));
+   Assert.assertNull("Furniture uses the pet's existing visual window",((View)field(service,"table")).getParent());
+   Assert.assertNull(((View)field(service,"house")).getParent());
+   frames(6);
+   android.graphics.Rect tableBounds=(android.graphics.Rect)field(service,"tableBounds");
+   android.graphics.Rect houseBounds=(android.graphics.Rect)field(service,"houseBounds");
+   android.graphics.Rect visualBounds=new android.graphics.Rect(bodyWindow.x,bodyWindow.y,
+       bodyWindow.x+bodyWindow.width,bodyWindow.y+bodyWindow.height);
+   Assert.assertTrue(visualBounds.contains(tableBounds) && visualBounds.contains(houseBounds));
+   Assert.assertEquals("Holding doesn't dim the pet",.8f,bodyWindow.alpha,.003f);
    head.dispatchTouchEvent(MotionEvent.obtain(t,t+610,MotionEvent.ACTION_UP,5,5,0));
    Assert.assertTrue((boolean)field(service,"picnic"));
    frames(12);

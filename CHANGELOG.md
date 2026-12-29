@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.5 — Pet opacity
+- Look → Pet opacity slider, 20–100% with a live preview and effective opacity readout.
+- Head-only mode uses the maximum permitted opacity for tap-through instead of a fixed 72% fade. Android 12+ limits untrusted overlays to the device's maximum; older Android and full-body interaction allow full opacity.
+- Picnic/house drop targets share the pet's passive surface in head-only mode, avoiding overlapping-window dimming.
+- Same signing identity as 0.4.3 and 0.4.4, versionCode 10.
+
 ## 0.4.4 — Head-only hitbox
 - The animated body is tap-through by default; a separate small transparent touch window follows the native projected head crown.
 - Direct head taps, double-taps, stationary holds, drag/drop, picnic dismissal and home throws retain their existing gestures. Setup offers a switch back to whole-body interaction.

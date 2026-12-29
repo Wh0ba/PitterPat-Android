@@ -18,8 +18,8 @@ public class PackageCheck {
   Assert.assertEquals(follow?2:1,p.services.length);
   Assert.assertEquals(1,p.receivers.length);
   Assert.assertEquals(1,p.activities.length);
-  Assert.assertEquals("0.4.4",p.versionName);
-  Assert.assertEquals(9,p.versionCode);
+  Assert.assertEquals("0.4.5",p.versionName);
+  Assert.assertEquals(10,p.versionCode);
   Assert.assertEquals(26,p.applicationInfo.minSdkVersion);
   Assert.assertEquals(35,p.applicationInfo.targetSdkVersion);
   java.util.Set<String> requested=new java.util.HashSet<>(java.util.Arrays.asList(p.requestedPermissions));

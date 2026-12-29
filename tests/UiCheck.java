@@ -57,6 +57,20 @@ public class UiCheck {
   listener.onProgressChanged(bar,value,true);
   listener.onStopTrackingTouch(bar);
  }
+ @Test public void opacitySliderPersistsRequestedValue() {
+  android.content.SharedPreferences p=RuntimeEnvironment.getApplication().getSharedPreferences("pet",0);
+  p.edit().remove(OverlayOpacity.KEY).commit();
+  try(var a=Robolectric.buildActivity(MainActivity.class).setup()) {
+   View view=a.get().findViewById(android.R.id.content);
+   SeekBar slider=(SeekBar)findDescription(view,"Pet opacity in %");
+   Assert.assertNotNull(slider);
+   Assert.assertEquals(100,slider.getProgress());
+   drag(slider,63);
+   Assert.assertEquals(63,p.getInt(OverlayOpacity.KEY,0));
+   Assert.assertNotNull(search(view,"63 %"));
+   Assert.assertNotNull(search(view,"Actual overlay:"));
+  }
+ }
  @Test public void headOnlyModeEnabledByDefaultAndConfigurable() {
   android.content.SharedPreferences p=RuntimeEnvironment.getApplication().getSharedPreferences("pet",0);
   p.edit().remove(PetService.HEAD_ONLY).commit();
